@@ -1,24 +1,30 @@
 import { HttpError } from '../errors.js';
 
+// Partnerzy dostają błędy w formacie { error: { code, message } }, reszta API w płaskim { error, message }
+const isPartnerRequest = (req) => /^\/api\/(partner\/|mcp(\/|\?|$))/.test(req.originalUrl);
+const send = (req, res, status, code, message) => (isPartnerRequest(req)
+  ? res.status(status).json({ error: { code, message } })
+  : res.status(status).json({ error: code, message }));
+
 export function notFoundApi(req, res) {
-  res.status(404).json({ error: 'NOT_FOUND', message: 'Nie ma takiego endpointu' });
+  send(req, res, 404, 'NOT_FOUND', 'Nie ma takiego endpointu');
 }
 
 // eslint-disable-next-line no-unused-vars
 export function errorHandler(err, req, res, next) {
   if (err instanceof HttpError) {
-    return res.status(err.status).json({ error: err.code, message: err.message });
+    return send(req, res, err.status, err.code, err.message);
   }
   // Błędy parsera JSON (zły body, za duży body) to błąd klienta, nie serwera
   if (err?.type === 'entity.parse.failed') {
-    return res.status(400).json({ error: 'INVALID_JSON', message: 'Niepoprawny JSON' });
+    return send(req, res, 400, 'INVALID_JSON', 'Niepoprawny JSON');
   }
   if (err?.type === 'entity.too.large') {
-    return res.status(413).json({ error: 'PAYLOAD_TOO_LARGE', message: 'Za duże żądanie' });
+    return send(req, res, 413, 'PAYLOAD_TOO_LARGE', 'Za duże żądanie');
   }
   if (err?.status >= 400 && err?.status < 500) {
-    return res.status(err.status).json({ error: 'BAD_REQUEST', message: err.message });
+    return send(req, res, err.status, 'BAD_REQUEST', err.message);
   }
   console.error(err);
-  res.status(500).json({ error: 'INTERNAL', message: 'Błąd serwera' });
+  send(req, res, 500, 'INTERNAL', 'Błąd serwera');
 }

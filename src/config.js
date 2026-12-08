@@ -1,3 +1,6 @@
+// Lokalnie zmienne mogą leżeć w pliku .env (zmienne ustawione w środowisku mają pierwszeństwo)
+try { process.loadEnvFile?.('.env'); } catch { /* brak pliku .env to normalna sytuacja */ }
+
 function int(name, fallback) {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return fallback;
@@ -9,6 +12,15 @@ function int(name, fallback) {
 const stripeSecretKey = process.env.STRIPE_SECRET_KEY || '';
 // Projekt działa wyłącznie w trybie testowym: klucz produkcyjny zatrzymuje start serwera
 if (/^(sk|rk)_live_/.test(stripeSecretKey)) throw new Error('STRIPE_SECRET_KEY: dozwolone są tylko klucze testowe (sk_test_…)');
+
+// PARTNER_KEYS="partner-a:klucz1,partner-b:klucz2": id partnera i jego klucz API
+function partnerKeys(raw) {
+  return (raw || '').split(',').map((pair) => pair.trim()).filter(Boolean).map((pair) => {
+    const i = pair.indexOf(':');
+    if (i < 1 || i === pair.length - 1) throw new Error('PARTNER_KEYS: oczekiwany format id:klucz,id:klucz');
+    return { id: pair.slice(0, i), key: pair.slice(i + 1) };
+  });
+}
 
 const port = int('PORT', 3000);
 
@@ -39,5 +51,18 @@ export const config = {
   sagaSweepMs: int('SAGA_SWEEP_MS', 5000),
   jobRetryBaseMs: int('JOB_RETRY_BASE_MS', 5000),
   // Saldo w Voucherify zmienia się asynchronicznie: tyle czekamy, zanim sprawdzimy, czy zmiana doszła
+  // Etap IV: lista oczekujących
+  waitlistSweepMs: int('WAITLIST_SWEEP_MS', 2000),
+  waitlistRateLimitMax: int('WAITLIST_RATE_LIMIT_MAX', 30),
+  waitlistRateLimitWindowMs: int('WAITLIST_RATE_LIMIT_WINDOW_MS', 60_000),
+  // Webhook Resenda (Svix): sekret whsec_… z panelu Resenda
+  resendWebhookSecret: process.env.RESEND_WEBHOOK_SECRET || '',
+  // Etap V: partnerzy
+  partnerKeys: partnerKeys(process.env.PARTNER_KEYS),
+  partnerRateLimitMax: int('PARTNER_RATE_LIMIT_MAX', 60),
+  partnerRateLimitWindowMs: int('PARTNER_RATE_LIMIT_WINDOW_MS', 60_000),
+  // Tylko lokalnie: pozwala partnerowi podać adres http albo adres z sieci prywatnej (np. localhost)
+  partnerWebhooksAllowPrivate: process.env.PARTNER_WEBHOOKS_ALLOW_PRIVATE === 'true',
+  partnerSweepMs: int('PARTNER_SWEEP_MS', 3000),
   pointsVerifyDelayMs: int('POINTS_VERIFY_DELAY_MS', 30_000),
 };

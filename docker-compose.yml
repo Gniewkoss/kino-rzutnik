@@ -21,6 +21,8 @@ services:
       VOUCHERIFY_APP_TOKEN: ${VOUCHERIFY_APP_TOKEN:-}
       VOUCHERIFY_CAMPAIGN_ID: ${VOUCHERIFY_CAMPAIGN_ID:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      PARTNER_KEYS: ${PARTNER_KEYS:-}
     depends_on:
       mongo:
         condition: service_healthy

@@ -1,4 +1,4 @@
-# Lista zagrożeń (etapy I, II i III)
+# Lista zagrożeń (etapy I–V)
 
 | # | Co może pójść nie tak | Kryterium | Jak to obsługujemy |
 |---|---|---|---|
@@ -58,3 +58,35 @@
 | 44 | Zła liczba punktów: ujemna, ułamek, tekst, obiekt, ponad połowę ceny | B | Liczba całkowita ≥ 0 i najwyżej `floor(amount / 2)`, inaczej `400`. Kwotę liczy serwer. |
 | 45 | `delivered+jan@resend.dev` w adresie bez kodowania: `+` staje się spacją | A | Spację w parametrze zamieniamy z powrotem na `+`, bo spacji w e-mailu być nie może. Inaczej klient miałby dwa konta. |
 
+## Etap IV: lista oczekujących, Resend jako usługa zewnętrzna
+
+| # | Co może pójść nie tak | Karta | Jak to obsługujemy |
+|---|---|---|---|
+| 46 | Ten sam e-mail zapisany dwa razy, także równolegle | A | Częściowy unikalny indeks `(eventId, email)` na aktywnych wpisach. Drugi zapis dostaje E11000 i oddaje ten sam `waitlistId` oraz pozycję. |
+| 47 | Zapis na wydarzenie, które nie jest wyprzedane, albo nieistniejące; zły e-mail; DELETE nieistniejącego wpisu | A | `409` / `404` / `400`, nic się nie zapisuje. Pola muszą być tekstem, więc operatory Mongo odpadają. |
+| 48 | Zalewanie listy tysiącami adresów | A | Osobny limit zapisów na IP (`WAITLIST_RATE_LIMIT_MAX` w oknie 60 s): `429` z `Retry-After`, inni klienci bez zmian. |
+| 49 | Nikt nie wysyła żądań, a miejsce po wygaśnięciu ma trafić do kolejki | B | Proces w tle (`WAITLIST_SWEEP_MS`, 2 s) liczy wolne miejsca i wystawia oferty. Nie zależy od ruchu ani od crona zewnętrznego. Vercel Cron na darmowym planie jest raz dziennie, więc go nie używamy. Wymaga procesu, który działa cały czas (jedna instancja, nie serverless; na darmowym Renderze utrzymaj go pingiem na `/api/health`). |
+| 50 | Dwa wolne miejsca w tej samej chwili: jedna osoba dostaje oba, albo jedno miejsce dwie osoby | B | Przebieg pod blokadą seansu. Oferta to transakcja: rezerwacja miejsca (atomowy upsert z etapu I), zmiana wpisu `waiting → offered` z warunkiem i zlecenie maila. Jeśli którykolwiek krok się nie uda, całość się cofa. |
+| 51 | 20 odczytów w chwili wygaśnięcia wywołuje 20 ofert albo 20 maili | B | Odczyty niczego nie wywołują. Ofertę wystawia tylko proces w tle, a mail ma zadanie o stałym `_id` (`waitlist-offer:<rezerwacja>`) i klucz idempotencji Resend. |
+| 52 | Oferta przepada, a kolejka stoi | B | Po `offerExpiresAt` wpis dostaje `missed`, miejsce wraca do puli, a następna osoba dostaje ofertę w tym samym przebiegu. Wypisanie osoby z ofertą zwalnia miejsce od razu. |
+| 53 | Osoba płaci w chwili wygaśnięcia oferty | B | Rozstrzyga ten sam dokument `seatHolds`: albo bilet (`done`), albo następna osoba dostaje miejsce, a spóźniona płatność wraca przez zwrot z etapu II. Oferty nie wystawiamy na miejsce, które ma już bilet, więc nikt nie dostaje maila, z którego nie skorzysta. |
+| 54 | Mail z ofertą nie dochodzi (`bounced@resend.dev`, zły adres) | C | Webhook Resenda `/api/webhooks/resend` (podpis Svix, 5 minut tolerancji, `503` bez sekretu) oznacza ofertę jako `missed`. Odmowa `4xx` przy wysyłce robi to samo od razu. Odbicie wiążemy z wpisem tagiem `reservation` w mailu, więc nie ma wyścigu z zapisem `mailId`. |
+| 55 | Fałszywy webhook Resenda unieważnia cudze oferty | C | Podpis sprawdzany na surowym ciele; zły albo stary podpis to `400`, bez zmian w bazie. |
+| 56 | Ktoś kupuje miejsce, które właśnie dostała osoba z listy | B | Oferta to zwykła rezerwacja: kto zdąży, ten ma fotel, a baza rozstrzyga atomowo. Osoba z listy zostaje wtedy w kolejce na następne miejsce. |
+
+## Etap V: partnerzy i asystenci AI
+
+| # | Co może pójść nie tak | Karta | Jak to obsługujemy |
+|---|---|---|---|
+| 57 | Brak klucza albo zły klucz | A, C | `401` w formacie `{ error: { code, message } }`. Klucze są porównywane po skrótach (SHA-256), a nie przechowywane w kodzie. Po 20 nieudanych próbach z jednego IP `429`. |
+| 58 | Partner czyta albo potwierdza cudzą rezerwację | A | Każde odczytanie filtruje po `partnerId`. Cudza i publiczna rezerwacja wygląda jak nieistniejąca (`404`). Idempotentne „ta sama rezerwacja” nie dotyczy rezerwacji innego partnera. |
+| 59 | Partner przekracza limit | A | 60 żądań na minutę na klucz (API i MCP razem): `429` z `Retry-After`. Limit jednego klucza nie dotyka drugiego. |
+| 60 | Ponowione żądanie rezerwacji (sieć, timeout) | A | `Idempotency-Key` jak w Stripe: ta sama odpowiedź, ten sam klucz z innymi danymi to `422`, równoległe żądania z jednym kluczem dostają jedną rezerwację. Bez klucza identyczne żądanie oddaje tę samą rezerwację. |
+| 61 | Sprzedaż przez partnera i płatność Stripe za to samo miejsce | A | `confirm` to atomowe `held → purchased` w transakcji ze zdarzeniem dla partnera. Spóźniona płatność kartą za rezerwację sprzedaną przez partnera wraca zwrotem (zadanie `refund-session`). |
+| 62 | Partner podaje adres webhooka w naszej sieci (SSRF) | B | Tylko `https://`, bez loginu w adresie, bez `localhost` i adresów prywatnych, linkowo-lokalnych (169.254.x.x, metadane chmury), IPv6 mapowane. Adres DNS jest sprawdzany w chwili łączenia (ochrona przed DNS rebinding), przekierowań nie śledzimy. |
+| 63 | Zdarzenie ginie albo przychodzi dwa razy | B | Outbox w transakcji z biletem lub znacznikiem wygaśnięcia, ponawianie z backoffem (do 12 prób, 410 kończy), stałe `id` zdarzenia do deduplikacji po stronie partnera. |
+| 64 | Fałszywe zdarzenie podszywa się pod nas | B | `X-Signature` = HMAC-SHA256 z `X-Timestamp.ciało` sekretem webhooka (hex), sekret widzi tylko partner przy rejestracji. Opis weryfikacji w `/docs`. |
+| 65 | Powiadomienie o wygaśnięciu bez żadnego ruchu | B | Proces w tle sprawdza wygasłe rezerwacje partnerów co `PARTNER_SWEEP_MS`. Znacznik `expiryNotifiedAt` w transakcji ze zleceniem daje dokładnie jedno zdarzenie. |
+| 66 | Asystent AI płaci albo ujawnia dane innych | C | Narzędzia MCP nie mają płatności: `reserve_seat` zwraca link, który asystent przekazuje użytkownikowi. `get_reservation` widzi tylko rezerwacje swojego klucza. Błędy to wynik `isError`, nie wyjątek. |
+| 67 | Asystent wymyśla dane użytkownika | C | Opis narzędzia każe zapytać o imię i e-mail. Walidacja jak w API, więc pusty e-mail nie przejdzie. |
+| 68 | Dziurawy parser dla nieuwierzytelnionych | A, C | Uwierzytelnienie i limit są przed czytaniem ciała (`express.json` partnera działa po `auth`). Limit ciała 10 kB (MCP 100 kB). |

@@ -1,5 +1,6 @@
 // Karta A: mapa sali. Klik w wolny fotel prowadzi do formularza z karty B.
-import { api, el, fmtTime, fmtDate, parseSeat, seatLabel, freeSeatsLabel, showMessage, fmtPrice } from './common.js';
+import { api, el, fmtTime, fmtDate, parseSeat, seatLabel, freeSeatsLabel, showMessage, fmtPrice, setBusy } from './common.js';
+import { accountEmail } from './account.js';
 
 const eventId = decodeURIComponent(location.pathname.split('/').pop());
 const rowsNode = document.getElementById('rows');
@@ -51,6 +52,52 @@ function update(takenSeats, first) {
   }
 }
 
+// Lista oczekujących: widoczna tylko na wyprzedanym seansie. Numer wpisu pamiętamy w tej przeglądarce.
+const waitlistBox = document.getElementById('waitlist');
+const waitlistForm = document.getElementById('waitlist-form');
+const wlMsg = document.getElementById('wl-msg');
+const wlSubmit = document.getElementById('wl-submit');
+const storageKey = `kino.waitlist.${eventId}`;
+let joining = false;
+
+function showWaitlist(soldOut) {
+  waitlistBox.classList.toggle('hidden', !soldOut);
+  if (!soldOut) return;
+  const known = localStorage.getItem(storageKey);
+  document.getElementById('wl-mine').classList.toggle('hidden', !known);
+  if (known) document.getElementById('wl-link').href = `/waitlist/${known}`;
+  if (!waitlistForm.email.value && accountEmail()) waitlistForm.email.value = accountEmail();
+}
+
+waitlistForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (joining) return;
+  if (!waitlistForm.checkValidity()) {
+    waitlistForm.querySelector(':invalid').focus();
+    return waitlistForm.reportValidity();
+  }
+  joining = true;
+  setBusy(wlSubmit, true, 'Powiadom mnie', 'Zapisuję');
+  wlMsg.className = 'hidden';
+  try {
+    const res = await api(`/api/events/${encodeURIComponent(eventId)}/waitlist`, {
+      method: 'POST',
+      body: JSON.stringify({ customerName: waitlistForm.customerName.value.trim(), email: waitlistForm.email.value.trim() }),
+    });
+    if (res.ok) {
+      localStorage.setItem(storageKey, res.data.waitlistId);
+      return location.assign(`/waitlist/${res.data.waitlistId}`);
+    }
+    if (res.status === 409) showMessage(wlMsg, 'Na ten seans są już wolne miejsca. Odśwież stronę i wybierz fotel.', 'notice error');
+    else if (res.status === 429) showMessage(wlMsg, `Za dużo prób naraz. Spróbuj ponownie za ${res.headers.get('Retry-After') || 'kilka'} s.`, 'notice error');
+    else showMessage(wlMsg, res.data?.message || 'Nie udało się zapisać na listę.', 'notice error');
+  } catch {
+    showMessage(wlMsg, 'Brak połączenia. Spróbuj ponownie.', 'notice error');
+  }
+  joining = false;
+  setBusy(wlSubmit, false, 'Powiadom mnie');
+});
+
 async function load(first) {
   const { ok, status, data } = await api(`/api/events/${encodeURIComponent(eventId)}`);
   if (!ok) {
@@ -62,7 +109,8 @@ async function load(first) {
     }
     return;
   }
-  const { event, takenSeats } = data;
+  const { event, takenSeats, soldOut } = data;
+  showWaitlist(soldOut);
   if (first) {
     document.title = `${event.title} – Kino Rzutnik`;
     document.getElementById('title').textContent = event.title;

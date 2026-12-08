@@ -26,6 +26,25 @@
     <ul class="legend"><li><i></i>Wolny</li><li><i class="taken"></i>Zajęty</li></ul>
     <p class="live">Zajętość odświeża się na bieżąco</p>
     <div id="msg" class="hidden"></div>
+    <section class="panel waitlist hidden" id="waitlist" aria-labelledby="waitlist-title">
+      <h2 id="waitlist-title">Wyprzedane</h2>
+      <p class="lead">Zapisz się na listę oczekujących. Gdy miejsce się zwolni, pierwsza osoba z kolejki dostaje mail z linkiem do zapłaty.</p>
+      <form id="waitlist-form" novalidate>
+        <div class="field">
+          <label for="wl-name">Imię i nazwisko</label>
+          <input id="wl-name" name="customerName" autocomplete="name" required maxlength="100">
+          <span class="hint">Podaj imię i nazwisko.</span>
+        </div>
+        <div class="field">
+          <label for="wl-email">E-mail</label>
+          <input id="wl-email" name="email" type="email" autocomplete="email" inputmode="email" required maxlength="254">
+          <span class="hint">Podaj poprawny adres e-mail.</span>
+        </div>
+        <button class="btn" id="wl-submit" type="submit">Powiadom mnie</button>
+        <div id="wl-msg" class="hidden"></div>
+      </form>
+      <p class="lead hidden" id="wl-mine"><a id="wl-link" href="#">Zobacz swoje miejsce w kolejce</a></p>
+    </section>
   </aside>
   <section class="auditorium" aria-label="Mapa sali">
     <div class="beam"><span>Ekran</span></div>

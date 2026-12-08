@@ -42,10 +42,22 @@ export const sampleEvents = [
   },
 ];
 
+// Wydarzenie testowe listy oczekujących: dokładnie dwa miejsca, łatwo je wyprzedać
+export const waitlistTestEvent = {
+  _id: 'waitlist-test',
+  title: 'Pokaz testowy: lista oczekujących',
+  startsAt: '2026-12-31T20:00:00Z',
+  hall: 'Sala Mała',
+  durationMin: 90,
+  genre: 'Test',
+  price: SEAT_PRICE,
+  seats: ['A1', 'A2'],
+};
+
 export async function seed({ events }) {
   // $setOnInsert: seed nie nadpisuje danych, które już są w bazie
   await events.bulkWrite(
-    sampleEvents.flatMap(({ _id, price, ...rest }) => [
+    [...sampleEvents, waitlistTestEvent].flatMap(({ _id, price, ...rest }) => [
       { updateOne: { filter: { _id }, update: { $setOnInsert: rest }, upsert: true } },
       // Seanse z etapu I są już w bazie i nie mają ceny; ustalonej ceny nie ruszamy
       { updateOne: { filter: { _id, price: { $exists: false } }, update: { $set: { price } } } },

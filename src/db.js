@@ -36,6 +36,12 @@ export async function connect() {
     // E-mail -> numer karty w Voucherify, żeby nie zużywać limitu wywołań na wyszukiwanie
     loyaltyMembers: db.collection('loyaltyMembers'),
     locks: db.collection('locks'),
+    // Etap IV: lista oczekujących i licznik kolejności zapisów
+    waitlist: db.collection('waitlist'),
+    counters: db.collection('counters'),
+    // Etap V: adresy webhooków partnerów i zapisane odpowiedzi na Idempotency-Key
+    partnerWebhooks: db.collection('partnerWebhooks'),
+    partnerIdempotency: db.collection('partnerIdempotency'),
     transaction: (fn) => client.withSession((session) => session.withTransaction(() => fn(session))),
   };
 
@@ -53,6 +59,15 @@ export async function connect() {
   await collections.pointsOps.createIndex({ status: 1 });
   await collections.loyaltyMembers.createIndex({ updatedAt: 1 });
   await collections.locks.createIndex({ until: 1 });
+
+  // Jeden aktywny wpis (czeka albo ma ofertę) na e-mail i seans: to on daje idempotencję zapisu
+  await collections.waitlist.createIndex({ eventId: 1, email: 1 }, { unique: true, partialFilterExpression: { active: true } });
+  await collections.waitlist.createIndex({ eventId: 1, status: 1, seq: 1 });
+  await collections.waitlist.createIndex({ reservationId: 1 }, { sparse: true });
+  await collections.partnerWebhooks.createIndex({ partnerId: 1, active: 1 });
+  await collections.partnerIdempotency.createIndex({ createdAt: 1 }, { expireAfterSeconds: 24 * 60 * 60 });
+  // Rezerwacje partnerów, o których wygaśnięciu trzeba jeszcze powiadomić
+  await collections.reservations.createIndex({ partnerId: 1, status: 1, expiresAt: 1 }, { partialFilterExpression: { partnerId: { $exists: true } } });
 
   return collections;
 }

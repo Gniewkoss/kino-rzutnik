@@ -1,6 +1,6 @@
 # 🎬 Kino Rzutnik
 
-System rezerwacji biletów do kina (projekt PAS S01, etap III). Klient wybiera seans i fotel, trzyma go przez 15 minut (w trybie testowym 2 minuty), płaci kartą na stronie Stripe'a, częściowo także punktami, i dostaje bilet z kodem na stronie i mailem.
+System rezerwacji biletów do kina (projekt PAS S01, etap V). Klient wybiera seans i fotel, trzyma go przez 15 minut (w trybie testowym 2 minuty), płaci kartą na stronie Stripe'a, częściowo także punktami, i dostaje bilet z kodem na stronie i mailem. Na wyprzedany seans można zapisać się na listę oczekujących, a partnerzy i asystenci AI rezerwują miejsca przez API i serwer MCP.
 
 **Stack:** Node.js 20+, Express 5, MongoDB, Stripe Checkout, Voucherify i Resend (tryby testowe). Frontend to statyczne strony HTML + JS serwowane przez ten sam serwer (monorepo).
 
@@ -11,7 +11,7 @@ npm install
 npm run dev
 ```
 
-Bez `MONGODB_URI` serwer startuje z MongoDB w pamięci (pierwsze uruchomienie pobiera binarkę mongod). Baza musi być replica setem, bo outbox i inbox używają transakcji; Atlas i `docker compose` już nim są. Z prawdziwą bazą: skopiuj `.env.example` do `.env` albo użyj `docker compose up`.
+Bez `MONGODB_URI` serwer startuje z MongoDB w pamięci (pierwsze uruchomienie pobiera binarkę mongod). Baza musi być replica setem, bo outbox i inbox używają transakcji; Atlas i `docker compose` już nim są. Z prawdziwą bazą: skopiuj `.env.example` do `.env` (serwer czyta go sam; zmienne ustawione w środowisku mają pierwszeństwo) i wpisz `MONGODB_URI`, albo użyj `docker compose up`.
 
 Aplikacja: http://localhost:3000
 
@@ -33,6 +33,12 @@ Aplikacja: http://localhost:3000
 | `VOUCHERIFY_API_URL` | `https://api.voucherify.io` | adres API, jeśli konto jest na innym klastrze |
 | `RESEND_API_KEY` | (brak) | klucz Resend; bez niego zakup działa, tylko bez maila |
 | `MAIL_FROM` | `Kino Rzutnik <onboarding@resend.dev>` | nadawca maili |
+| `RESEND_WEBHOOK_SECRET` | (brak) | sekret `whsec_…` webhooka Resenda; bez niego `/api/webhooks/resend` odpowiada `503`, a odbicie maila nie przesuwa kolejki |
+| `WAITLIST_SWEEP_MS` | `2000` | co ile proces w tle wystawia oferty z listy oczekujących |
+| `WAITLIST_RATE_LIMIT_MAX`, `WAITLIST_RATE_LIMIT_WINDOW_MS` | `30`, `60000` | limit zapisów na listę na klienta (IP) |
+| `PARTNER_KEYS` | (brak) | klucze partnerów: `partner-a:klucz,partner-b:klucz`; bez nich API partnerów odpowiada `401` |
+| `PARTNER_RATE_LIMIT_MAX` | `60` | żądań na minutę na klucz partnera |
+| `PARTNER_WEBHOOKS_ALLOW_PRIVATE` | `false` | `true` pozwala na adresy `http://` i `localhost` w webhookach partnerów, tylko lokalnie |
 | `ALLOW_DIRECT_PURCHASE` | `false` | `true` włącza zakup bez płatności z etapu I, tylko do testów |
 
 ## Stripe
@@ -73,7 +79,32 @@ VOUCHERIFY_APP_ID=... VOUCHERIFY_APP_TOKEN=... npm run voucherify:setup
 
 Sandbox Voucherify przyjmuje 100 wywołań na godzinę. Zakup z punktami zużywa kilka, więc wystarczy na kilkanaście zakupów. Stan pokazuje `/api/health` (`voucherify`, `resend`, `deadLetters`).
 
+## Lista oczekujących (etap IV)
+
+Na wyprzedanym seansie strona sali pokazuje „Powiadom mnie”. Zapisana osoba widzi miejsce w kolejce na `/waitlist/:id` i może się wypisać. Gdy miejsce się zwolni, **proces w tle** (co 2 s) zamienia je w zwykłą rezerwację pierwszej osoby z kolejki i wysyła jej mail z linkiem do zapłaty (płatność punktami działa jak zawsze). Nie czeka na żadne żądanie. Nie zapłaci w 15 minut (w trybie testowym 2) albo mail nie dojdzie: miejsce dostaje następna osoba.
+
+1. W Resend: Webhooks → Add endpoint, adres `https://adres/api/webhooks/resend`, zdarzenia `email.bounced` (opcjonalnie `email.failed`, `email.suppressed`). Skopiuj sekret `whsec_…` do `RESEND_WEBHOOK_SECRET`.
+2. Wydarzenie testowe `waitlist-test` ma dokładnie dwa miejsca (`A1`, `A2`).
+3. Proces w tle musi działać cały czas. Darmowy Render usypia serwer po 15 minutach bez ruchu: na czas testu utrzymaj go pingiem na `/api/health` (np. UptimeRobot co 5 minut). Vercel Cron (raz dziennie na darmowym planie) się do tego nie nadaje, dlatego go nie używamy.
+
+## Partnerzy i asystenci AI (etap V)
+
+Dokumentacja dla partnerów jest na stronie `/docs`: endpointy `/api/partner/v1`, `Idempotency-Key`, webhooki z podpisem i serwer MCP pod `/api/mcp`.
+
+1. Wygeneruj dwa klucze testowe i ustaw je w `PARTNER_KEYS` (na Render w panelu, lokalnie w `.env`):
+
+```bash
+node -e "const c=require('crypto');console.log('partner-a:'+c.randomBytes(24).toString('hex')+',partner-b:'+c.randomBytes(24).toString('hex'))"
+```
+
+2. Klucz idzie w nagłówku `Authorization: Bearer <klucz>`, w API i w MCP. Limit to 60 żądań na minutę na klucz.
+3. MCP: `npx @modelcontextprotocol/inspector`, transport „Streamable HTTP”, adres `https://adres/api/mcp`, nagłówek `Authorization`. W Claude: Settings → Connectors → Add custom connector (jeśli connector nie pozwala na własny nagłówek, sprawdź w Inspectorze).
+4. Webhooki partnera można sprawdzić na webhook.site: `POST /api/partner/v1/webhooks` z `{ "url": "https://webhook.site/…" }`. Zdarzenia: `ticket.purchased`, `reservation.expired`, podpis `X-Signature`.
+
 ## Test chaosu
+
+Etapy IV i V, bez kont: `npm run chaos:stage45` (lista oczekujących, bounce z webhooka Resenda, partnerzy, Idempotency-Key, webhooki z podpisem, MCP przez oficjalnego klienta SDK).
+
 
 Etapy II i III, bez kont. Skrypt sam uruchamia serwer i atrapę Stripe'a, Voucherify i Resend (podpisy, powtórzone webhooki, płatność po czasie, punkty, kompensacje, awarie usług). Atrapa nie zastępuje próby na prawdziwych usługach:
 
@@ -104,3 +135,4 @@ Limit ruchu jest trzymany w pamięci procesu, więc aplikacja musi działać jak
 - [docs/ZAGROZENIA.md](docs/ZAGROZENIA.md): lista zagrożeń i jak każde jest obsłużone
 - [docs/NIEZAWODNOSC.md](docs/NIEZAWODNOSC.md): outbox, inbox, saga i kompensacje w kodzie
 - [docs/KARTY.md](docs/KARTY.md): podział pracy na karty i pliki
+- `/docs` na wdrożeniu: dokumentacja API dla partnerów ([public/docs.html](public/docs.html))

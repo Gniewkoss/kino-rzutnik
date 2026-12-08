@@ -52,7 +52,13 @@ async function applyPaidSession(collections, session, tx) {
     console.warn(`Webhook: płatność po czasie, fotel zajęty, zwrot dla rezerwacji ${id}`);
     return;
   }
-  if (!ticket.issued) return;
+  if (!ticket.issued) {
+    // Partner sprzedał to miejsce bez płatności, a klient i tak zapłacił: zwrot, bilet już jest
+    if (reservation.soldVia === 'partner' && !reservation.stripeSessionId) {
+      await enqueue(collections, `refund:${session.id}`, 'refund-session', { sessionId: session.id, paymentIntent: session.payment_intent }, { session: tx });
+    }
+    return;
+  }
 
   const cardAmount = session.amount_total;
   const pointsEarned = pointsEarnedFor(cardAmount);

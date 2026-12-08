@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dokumentacja API dla partnerów – Kino Rzutnik</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&display=swap">
+<link rel="stylesheet" href="/css/style.css">
+<style>
+  .doc { max-width: 860px; }
+  .doc h2 { margin-top: 2.2em; }
+  .doc h3 { margin-top: 1.6em; }
+  .doc pre { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; overflow-x: auto; font-size: 14px; line-height: 1.5; }
+  .doc code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+  .doc table { border-collapse: collapse; width: 100%; font-size: 15px; margin: 12px 0; }
+  .doc th, .doc td { border-bottom: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  .doc p, .doc li { line-height: 1.6; }
+</style>
+</head>
+<body>
+<header class="site-header"><div class="wrap">
+  <a class="brand" href="/"><img src="/logo.svg" alt="" width="30" height="30"><span class="brand-name">Rzutnik</span></a>
+  <nav><a href="/">Repertuar</a><a href="/docs">Dla partnerów</a></nav>
+</div></header>
+<main><div class="wrap doc">
+<h1 class="title">API dla partnerów</h1>
+<p class="lead">Przeglądasz repertuar, rezerwujesz miejsce dla swojego klienta i potwierdzasz sprzedaż. Za bilety sprzedane tą drogą rozliczamy się raz w miesiącu, więc nie ma płatności kartą. Adres bazowy: <code class="base">…</code></p>
+
+<h2 id="start">Szybki start</h2>
+<pre><code>curl <span class="base">…</span>/api/partner/v1/events \
+  -H "Authorization: Bearer TWÓJ_KLUCZ"</code></pre>
+
+<h2 id="auth">Uwierzytelnienie i limity</h2>
+<ul>
+  <li>Klucz API wysyłasz w każdym żądaniu w nagłówku <code>Authorization: Bearer &lt;klucz&gt;</code>, w API i w MCP. Klucz dostajesz od nas osobno. Nie umieszczaj go w aplikacji, którą widzi klient.</li>
+  <li>Brak klucza albo zły klucz: <code>401</code>.</li>
+  <li>Limit to <strong>60 żądań na minutę na klucz</strong> (API i MCP razem). Po przekroczeniu dostajesz <code>429</code> z nagłówkiem <code>Retry-After</code> (sekundy). Nagłówek <code>X-RateLimit-Limit</code> podaje limit.</li>
+  <li>Widzisz tylko rezerwacje założone Twoim kluczem. Cudza rezerwacja wygląda jak nieistniejąca (<code>404</code>).</li>
+</ul>
+
+<h2 id="errors">Błędy</h2>
+<p><code>2xx</code> to sukces, <code>4xx</code> to odmowa, <code>5xx</code> to błąd po naszej stronie (można ponowić). Odmowa ma zawsze to samo ciało:</p>
+<pre><code>{ "error": { "code": "SEAT_TAKEN", "message": "Ten fotel jest już zajęty" } }</code></pre>
+
+<h2 id="endpoints">Endpointy</h2>
+<table>
+  <tr><th>Metoda i ścieżka</th><th>Co robi</th></tr>
+  <tr><td><code>GET /api/partner/v1/events</code></td><td>Lista seansów (bez <code>seats</code>), <code>price</code> w groszach.</td></tr>
+  <tr><td><code>GET /api/partner/v1/events/:id</code></td><td><code>{ event, takenSeats, soldOut }</code>. Zajęte to fotele kupione albo z ważną rezerwacją. <code>404</code>, gdy nie ma seansu.</td></tr>
+  <tr><td><code>POST /api/partner/v1/reservations</code></td><td>Ciało <code>{ eventId, seatId, customerName, email }</code>. <code>201 { reservationId, expiresAt, amount }</code>. <code>400</code> złe dane lub fotel spoza sali, <code>404</code> brak seansu, <code>409</code> fotel zajęty.</td></tr>
+  <tr><td><code>POST /api/partner/v1/reservations/:id/confirm</code></td><td>Potwierdza sprzedaż (bez płatności). <code>200 { code }</code> z kodem biletu. Powtórka zwraca ten sam kod. <code>410</code>, gdy rezerwacja wygasła.</td></tr>
+  <tr><td><code>GET /api/partner/v1/reservations/:id</code></td><td><code>{ status, expiresAt, code? }</code>, status: <code>held</code>, <code>paid</code> albo <code>expired</code>. <code>code</code> jest po sprzedaży.</td></tr>
+  <tr><td><code>POST /api/partner/v1/webhooks</code></td><td>Ciało <code>{ url }</code>. <code>201 { webhookId, secret }</code>. Sekret widzisz przy rejestracji (ten sam adres drugi raz zwraca ten sam webhook).</td></tr>
+  <tr><td><code>DELETE /api/partner/v1/webhooks/:id</code></td><td>Wyłącza wysyłanie na ten adres.</td></tr>
+  <tr><td><code>POST /api/mcp</code></td><td>Serwer MCP dla asystentów AI (opis niżej).</td></tr>
+</table>
+<p>Rezerwacja trzyma miejsce przez czas podany w <code>expiresAt</code> (zwykle 15 minut). Po nim miejsce wraca do puli, a <code>confirm</code> kończy się <code>410</code>. Ceny są w groszach, waluta to PLN.</p>
+
+<h3 id="idempotency">Idempotentność</h3>
+<p>Do <code>POST /reservations</code> możesz dodać nagłówek <code>Idempotency-Key</code> (do 255 znaków ASCII), tak jak w API Stripe'a: ponowione żądanie z tym samym kluczem i tymi samymi danymi zwraca zapisaną odpowiedź (z nagłówkiem <code>Idempotent-Replayed: true</code>) i nie zakłada drugiej rezerwacji. Ten sam klucz z innymi danymi to <code>422</code>. Klucz jest pamiętany 24 godziny. Bez nagłówka identyczne żądanie (to samo miejsce, imię i e-mail) też zwraca tę samą rezerwację (<code>200</code>).</p>
+<pre><code>curl -X POST <span class="base">…</span>/api/partner/v1/reservations \
+  -H "Authorization: Bearer TWÓJ_KLUCZ" \
+  -H "Idempotency-Key: zamowienie-8841" \
+  -H "Content-Type: application/json" \
+  -d '{"eventId":"seans-2026-11-21-1800","seatId":"F7","customerName":"Jan Kowalski","email":"jan@example.com"}'</code></pre>
+
+<h2 id="webhooks">Powiadomienia (webhooki)</h2>
+<p>Zarejestruj adres <code>https://…</code>, a wyślemy na niego zdarzenia o rezerwacjach założonych Twoim kluczem, także przez MCP. Adresy w sieci prywatnej i <code>localhost</code> są odrzucane. Do testów użyj np. webhook.site.</p>
+<table>
+  <tr><th>type</th><th>Kiedy</th><th>data</th></tr>
+  <tr><td><code>ticket.purchased</code></td><td>Bilet sprzedany: potwierdziłeś sprzedaż albo użytkownik zapłacił za miejsce zarezerwowane przez asystenta.</td><td><code>reservationId, eventId, seatId, code, purchasedAt</code></td></tr>
+  <tr><td><code>reservation.expired</code></td><td>Rezerwacja wygasła bez zakupu (do kilku sekund po <code>expiresAt</code>).</td><td><code>reservationId, eventId, seatId, expiredAt</code></td></tr>
+</table>
+<p>Żądanie to <code>POST</code> z ciałem JSON <code>{ id, type, createdAt, data }</code> i nagłówkami <code>X-Timestamp</code> (czas w sekundach Uniksa) oraz <code>X-Signature</code>. Odpowiedz <code>2xx</code>, gdy przyjąłeś zdarzenie. Inna odpowiedź albo brak odpowiedzi w 10 sekund oznacza ponowienie z rosnącymi odstępami (do 12 prób w ciągu kilkunastu godzin), a odpowiedź <code>410</code> kończy ponawianie. Zdarzenie może dojść więcej niż raz, więc deduplikuj po <code>id</code>: to samo zdarzenie zawsze ma to samo <code>id</code>.</p>
+
+<h3 id="signature">Sprawdzanie podpisu</h3>
+<p><code>X-Signature</code> to HMAC-SHA256 zapisany szesnastkowo z tekstu <code>X-Timestamp + "." + ciało</code>, kluczem jest sekret z rejestracji webhooka. Licz z <strong>surowego</strong> ciała, nie z ponownie zserializowanego JSON-a. Odrzucaj zdarzenia, których <code>X-Timestamp</code> jest starszy niż kilka minut.</p>
+<pre><code>import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function verify(rawBody, headers, secret) {
+  const timestamp = headers['x-timestamp'];
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) &gt; 300) return false;
+  const expected = createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');
+  const given = String(headers['x-signature']);
+  return given.length === expected.length &amp;&amp; timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+}</code></pre>
+<pre><code>import hmac, hashlib, time
+
+def verify(raw_body: bytes, headers, secret: str) -&gt; bool:
+    ts = headers["X-Timestamp"]
+    if abs(time.time() - int(ts)) &gt; 300:
+        return False
+    expected = hmac.new(secret.encode(), f"{ts}.".encode() + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, headers["X-Signature"])</code></pre>
+
+<h2 id="mcp">Asystent AI (MCP)</h2>
+<p>Serwer MCP (Streamable HTTP) działa pod <code class="mcp-url">…/api/mcp</code>. Klucz partnera wysyłasz w nagłówku <code>Authorization: Bearer &lt;klucz&gt;</code>. Serwer jest bezstanowy: obsługuje tylko <code>POST</code>. Możesz go sprawdzić w MCP Inspectorze (<code>npx @modelcontextprotocol/inspector</code>, transport „Streamable HTTP”, nagłówek Authorization) albo dodać jako connector w Claude.</p>
+<table>
+  <tr><th>Narzędzie</th><th>Co robi</th></tr>
+  <tr><td><code>search_events</code></td><td>Szuka seansów po fragmencie tytułu, gatunku lub sali (<code>query</code>) i dacie (<code>from</code>, <code>to</code> w formacie RRRR-MM-DD, czas warszawski). Zwraca też dzień tygodnia i liczbę wolnych miejsc.</td></tr>
+  <tr><td><code>get_seats</code></td><td>Wolne i zajęte fotele seansu (<code>eventId</code>).</td></tr>
+  <tr><td><code>reserve_seat</code></td><td>Rezerwuje miejsce (<code>eventId, seatId, customerName, email</code>). Zwraca <code>reservationId</code>, <code>expiresAt</code> i <code>paymentUrl</code>. Asystent nie płaci: link przekazuje użytkownikowi, a po zapłacie dostajesz webhook <code>ticket.purchased</code>.</td></tr>
+  <tr><td><code>get_reservation</code></td><td>Stan rezerwacji (<code>held</code>, <code>paid</code> z kodem, <code>expired</code>).</td></tr>
+</table>
+<p>Błąd narzędzia (np. zajęty fotel) wraca jako wynik z <code>isError: true</code> i opisem po polsku, żeby asystent mógł go wyjaśnić użytkownikowi.</p>
+</div></main>
+<footer class="site-footer"><div class="wrap">Kino Rzutnik. Tryb testowy.</div></footer>
+<script>
+  document.querySelectorAll('.base').forEach((n) => { n.textContent = location.origin; });
+  document.querySelectorAll('.mcp-url').forEach((n) => { n.textContent = `${location.origin}/api/mcp`; });
+</script>
+</body>
+</html>

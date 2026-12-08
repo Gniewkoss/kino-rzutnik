@@ -5,6 +5,7 @@
 import http from 'node:http';
 import { createHmac, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { signSvix } from '../src/svix.js';
 
 export function signPayload(payload, secret, timestamp = Math.floor(Date.now() / 1000)) {
   const v1 = createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
@@ -23,7 +24,7 @@ export function paidEvent(session, type = 'checkout.session.completed') {
 // Stripe wysyła formularz: line_items[0][price_data][unit_amount]=3200
 const parseForm = (body) => Object.fromEntries(new URLSearchParams(body));
 
-export function startFakeServices({ port = 4242, webhookUrl, webhookSecret, initialPoints = 1000 } = {}) {
+export function startFakeServices({ port = 4242, webhookUrl, webhookSecret, initialPoints = 1000, resendWebhookUrl, resendWebhookSecret } = {}) {
   const state = {
     sessions: new Map(), byKey: new Map(), refunds: [], expired: [], stripeDown: false,
     members: new Map(), // e-mail -> karta
@@ -91,8 +92,21 @@ export function startFakeServices({ port = 4242, webhookUrl, webhookSecret, init
     const key = req.headers['idempotency-key'];
     if (state.emailKeys.has(key)) return json(200, { id: state.emailKeys.get(key) });
     const id = randomUUID();
+    const mail = JSON.parse(body);
+    if (mail.to?.some((a) => a.startsWith('rejected@'))) return json(422, { name: 'validation_error', message: 'Atrapa: niepoprawny adres' });
     state.emailKeys.set(key, id);
-    state.emails.push({ id, ...JSON.parse(body) });
+    state.emails.push({ id, ...mail });
+    // bounced@resend.dev: Resend przyjmuje mail, a chwilę później zgłasza odrzucenie podpisanym webhookiem
+    if (resendWebhookUrl && mail.to?.some((a) => a.startsWith('bounced@'))) {
+      setTimeout(() => {
+        const payload = JSON.stringify({
+          type: 'email.bounced',
+          created_at: new Date().toISOString(),
+          data: { email_id: id, to: mail.to, tags: Object.fromEntries((mail.tags || []).map((t) => [t.name, t.value])) },
+        });
+        fetch(resendWebhookUrl, { method: 'POST', body: payload, headers: { 'Content-Type': 'application/json', ...signSvix(payload, resendWebhookSecret, `msg_${randomUUID()}`) } }).catch(() => {});
+      }, 300);
+    }
     return json(200, { id });
   }
 

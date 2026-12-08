@@ -12,12 +12,15 @@
     "dev": "node --watch src/server.js",
     "chaos": "node scripts/chaos.mjs",
     "chaos:stripe": "node scripts/chaos-stripe.mjs",
+    "chaos:stage45": "node scripts/chaos-stage4-5.mjs",
     "voucherify:setup": "node scripts/voucherify-setup.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^5.1.0",
     "mongodb": "^6.10.0",
-    "stripe": "^23.1.0"
+    "stripe": "^23.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "mongodb-memory-server": "^10.1.2"
